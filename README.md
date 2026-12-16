@@ -22,7 +22,9 @@ Home Assistant custom integration for [iWantToWatch](https://github.com/sinoop/i
 ## Prerequisites
 
 - A running [iWantToWatch](https://github.com/sinoop/iwanttowatch) instance with `/api/v1/integrations/home-assistant`.
-- An API key generated in iWantToWatch (the MCP/Integration Bearer API key).
+- A Home Assistant key from iWantToWatch: **Settings → Integrations → Home Assistant → Create key** (admin only). iWantToWatch shows it once.
+
+> Earlier versions of iWantToWatch accepted the MCP key here. Newer servers accept only the Home Assistant key, so if your sensors stop updating after a server update, create a Home Assistant key, remove the integration, and add it again with the new key.
 
 ## Installation via HACS (Custom Repository)
 
