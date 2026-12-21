@@ -270,3 +270,44 @@ class IWantToWatchCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             json_body={"text": text},
         )
         return data
+
+    async def async_title_remakes(self, tmdb_id: int) -> dict[str, Any]:
+        """Fetch remakes and originals for a movie."""
+        data: dict[str, Any] = await _async_request(
+            self.hass,
+            "GET",
+            self.base_url,
+            f"/api/v1/integrations/home-assistant/titles/{tmdb_id}/remakes",
+            self.api_key,
+            params=self._user_params(),
+        )
+        return data
+
+    async def async_title_reception(
+        self, tmdb_id: int, *, force: bool = False
+    ) -> dict[str, Any]:
+        """Generate or refresh the spoiler-free What People Say summary."""
+        extra: dict[str, Any] = {}
+        if force:
+            extra["force"] = "true"
+        data: dict[str, Any] = await _async_request(
+            self.hass,
+            "POST",
+            self.base_url,
+            f"/api/v1/integrations/home-assistant/titles/{tmdb_id}/reception",
+            self.api_key,
+            params=self._user_params(extra),
+        )
+        return data
+
+    async def async_person_detail(self, person_id: int) -> dict[str, Any]:
+        """Fetch person dossier, affinity, and filmography."""
+        data: dict[str, Any] = await _async_request(
+            self.hass,
+            "GET",
+            self.base_url,
+            f"/api/v1/integrations/home-assistant/people/{person_id}",
+            self.api_key,
+            params=self._user_params(),
+        )
+        return data

@@ -39,7 +39,7 @@ from .coordinator import (
 PLATFORMS: list[Platform] = [Platform.SENSOR]
 PANEL_URL_PATH = "iwanttowatch"
 PANEL_STATIC_URL = "/iwanttowatch_panel/iwanttowatch-panel.js"
-PANEL_VERSION = "0.3.0"
+PANEL_VERSION = "0.4.0"
 
 type IWantToWatchConfigEntry = ConfigEntry[IWantToWatchCoordinator]
 
@@ -239,6 +239,75 @@ async def ws_ask(
         connection.send_error(msg["id"], "iwanttowatch_error", str(err))
 
 
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/title_remakes",
+        vol.Optional("entry_id"): str,
+        vol.Required("tmdb_id"): vol.Coerce(int),
+    }
+)
+@websocket_api.async_response
+async def ws_title_remakes(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Return remakes and originals for a movie."""
+    try:
+        _, coordinator = _get_coordinator(hass, msg.get("entry_id"))
+        result = await coordinator.async_title_remakes(msg["tmdb_id"])
+        connection.send_result(msg["id"], result)
+    except (ValueError, InvalidAuthError, UnknownUserError, CannotConnectError, ApiError) as err:
+        connection.send_error(msg["id"], "iwanttowatch_error", str(err))
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/title_reception",
+        vol.Optional("entry_id"): str,
+        vol.Required("tmdb_id"): vol.Coerce(int),
+        vol.Optional("force", default=False): bool,
+    }
+)
+@websocket_api.async_response
+async def ws_title_reception(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Generate or refresh the spoiler-free What People Say summary."""
+    try:
+        _, coordinator = _get_coordinator(hass, msg.get("entry_id"))
+        result = await coordinator.async_title_reception(
+            msg["tmdb_id"], force=msg["force"]
+        )
+        connection.send_result(msg["id"], result)
+    except (ValueError, InvalidAuthError, UnknownUserError, CannotConnectError, ApiError) as err:
+        connection.send_error(msg["id"], "iwanttowatch_error", str(err))
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/person_detail",
+        vol.Optional("entry_id"): str,
+        vol.Required("person_id"): vol.Coerce(int),
+    }
+)
+@websocket_api.async_response
+async def ws_person_detail(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Return person biography, affinity, and filmography."""
+    try:
+        _, coordinator = _get_coordinator(hass, msg.get("entry_id"))
+        result = await coordinator.async_person_detail(msg["person_id"])
+        connection.send_result(msg["id"], result)
+    except (ValueError, InvalidAuthError, UnknownUserError, CannotConnectError, ApiError) as err:
+        connection.send_error(msg["id"], "iwanttowatch_error", str(err))
+
+
 async def _async_register_panel_and_ws(hass: HomeAssistant) -> None:
     """Register static assets, sidebar panel, and WebSocket commands once."""
     domain_data = hass.data.setdefault(DOMAIN, {})
@@ -253,6 +322,9 @@ async def _async_register_panel_and_ws(hass: HomeAssistant) -> None:
         websocket_api.async_register_command(hass, ws_title_detail)
         websocket_api.async_register_command(hass, ws_reaction)
         websocket_api.async_register_command(hass, ws_ask)
+        websocket_api.async_register_command(hass, ws_title_remakes)
+        websocket_api.async_register_command(hass, ws_title_reception)
+        websocket_api.async_register_command(hass, ws_person_detail)
         domain_data["ws_registered"] = True
 
     if not domain_data.get("static_registered"):
