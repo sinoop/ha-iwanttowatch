@@ -1314,8 +1314,8 @@ class IWantToWatchPanel extends HTMLElement {
         /* Poster Grid (matches web Discover) */
         .poster-grid {
           display: grid;
-          grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
-          gap: 16px;
+          grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+          gap: 14px;
         }
         .poster-card {
           display: flex; flex-direction: column; border-radius: 14px; overflow: hidden;
@@ -1608,6 +1608,18 @@ class IWantToWatchPanel extends HTMLElement {
 
         @media (max-width: 767px) {
           .sidebar-rail { display: none; }
+          .top-bar { padding: 12px 14px 0; }
+          .content { padding: 14px 14px 32px; }
+          .poster-grid {
+            grid-template-columns: repeat(auto-fill, minmax(135px, 1fr));
+            gap: 12px;
+          }
+          .poster-info { padding: 8px 9px 10px; }
+          .poster-title { font-size: 13px; }
+          .mini-poster-grid {
+            grid-template-columns: repeat(auto-fill, minmax(105px, 1fr));
+            gap: 10px;
+          }
           .dialog-shell { height: 92vh; max-width: 100%; }
           .dialog-split { flex-direction: column; }
           .dialog-rail {
@@ -1621,6 +1633,12 @@ class IWantToWatchPanel extends HTMLElement {
           .person-films { overflow-y: visible; }
           .mobile-only { display: grid; }
           .desktop-only { display: none; }
+        }
+        @media (max-width: 340px) {
+          .poster-grid {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 10px;
+          }
         }
       </style>
 

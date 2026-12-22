@@ -39,7 +39,7 @@ from .coordinator import (
 PLATFORMS: list[Platform] = [Platform.SENSOR]
 PANEL_URL_PATH = "iwanttowatch"
 PANEL_STATIC_URL = "/iwanttowatch_panel/iwanttowatch-panel.js"
-PANEL_VERSION = "0.4.0"
+PANEL_VERSION = "0.4.1"
 
 type IWantToWatchConfigEntry = ConfigEntry[IWantToWatchCoordinator]
 
