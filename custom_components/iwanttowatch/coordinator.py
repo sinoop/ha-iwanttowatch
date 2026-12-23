@@ -311,3 +311,76 @@ class IWantToWatchCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             params=self._user_params(),
         )
         return data
+
+    async def async_batch_reaction(
+        self, tmdb_ids: list[int], *, reaction: str | None, watched: bool = True
+    ) -> dict[str, Any]:
+        """Apply a reaction or watched state to multiple movies at once."""
+        data: dict[str, Any] = await _async_request(
+            self.hass,
+            "POST",
+            self.base_url,
+            "/api/v1/integrations/home-assistant/titles/batch/reaction",
+            self.api_key,
+            params=self._user_params(),
+            json_body={"tmdb_ids": tmdb_ids, "reaction": reaction, "watched": watched},
+        )
+        await self.async_request_refresh()
+        return data
+
+    async def async_batch_shortlist(
+        self, tmdb_ids: list[int], *, save: bool = True, scope: str = "user"
+    ) -> dict[str, Any]:
+        """Add or remove multiple movies on the shortlist."""
+        data: dict[str, Any] = await _async_request(
+            self.hass,
+            "POST",
+            self.base_url,
+            "/api/v1/integrations/home-assistant/titles/batch/shortlist",
+            self.api_key,
+            params=self._user_params(),
+            json_body={"tmdb_ids": tmdb_ids, "save": save, "scope": scope},
+        )
+        await self.async_request_refresh()
+        return data
+
+    async def async_batch_radarr(self, tmdb_ids: list[int]) -> dict[str, Any]:
+        """Queue multiple movies in Radarr."""
+        data: dict[str, Any] = await _async_request(
+            self.hass,
+            "POST",
+            self.base_url,
+            "/api/v1/integrations/home-assistant/titles/batch/radarr",
+            self.api_key,
+            params=self._user_params(),
+            json_body={"tmdb_ids": tmdb_ids},
+        )
+        return data
+
+    async def async_get_declutter_marked(self) -> dict[str, Any]:
+        """Fetch TMDb IDs marked for deletion in Declutter."""
+        data: dict[str, Any] = await _async_request(
+            self.hass,
+            "GET",
+            self.base_url,
+            "/api/v1/integrations/home-assistant/declutter/marked",
+            self.api_key,
+            params=self._user_params(),
+        )
+        return data
+
+    async def async_batch_mark_declutter(
+        self, tmdb_ids: list[int], *, marked: bool = True
+    ) -> dict[str, Any]:
+        """Mark or unmark multiple movies for deletion in Declutter."""
+        data: dict[str, Any] = await _async_request(
+            self.hass,
+            "POST",
+            self.base_url,
+            "/api/v1/integrations/home-assistant/declutter/mark-batch",
+            self.api_key,
+            params=self._user_params(),
+            json_body={"tmdb_ids": tmdb_ids, "marked": marked},
+        )
+        return data
+

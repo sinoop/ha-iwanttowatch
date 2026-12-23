@@ -140,18 +140,36 @@ class IWantToWatchPanel extends HTMLElement {
     this._shortlistBusy = new Set();
     this._reactionBusy = new Set();
 
+    // Multi-select state (main list & person filmography)
+    this._selecting = false;
+    this._selected = new Set();
+    this._lastSelectedId = null;
+    this._bulkRateOpen = false;
+    this._bulkBusy = false;
+    this._declutterMarked = new Set();
+    this._personSelecting = false;
+    this._personSelected = new Set();
+    this._personLastSelectedId = null;
+    this._personBulkRateOpen = false;
+
     this._onKeyDown = (e) => {
       if (e.key !== "Escape") return;
       if (this._lightbox) {
         this._lightbox = null;
         this._render();
       } else if (this._person) {
-        this._closeTopModal();
+        if (this._personSelecting) {
+          this._exitSelectMode("person");
+        } else {
+          this._closeTopModal();
+        }
       } else if (this._detail) {
         this._closeTopModal();
       } else if (this._drawerOpen) {
         this._drawerOpen = false;
         this._render();
+      } else if (this._selecting) {
+        this._exitSelectMode("main");
       }
     };
   }
@@ -536,10 +554,307 @@ class IWantToWatchPanel extends HTMLElement {
     });
   }
 
+  async _loadDeclutterMarked() {
+    try {
+      const msg = { type: "iwanttowatch/declutter_marked" };
+      if (this._entryId) msg.entry_id = this._entryId;
+      const res = await this._hass.callWS(msg);
+      this._declutterMarked = new Set(res?.tmdb_ids || []);
+      this._render();
+    } catch {
+      // Ignore if server doesn't expose declutter/marked yet
+    }
+  }
+
+  _toggleSelectMode(scope = "main") {
+    if (scope === "person") {
+      this._personSelecting = !this._personSelecting;
+      this._personSelected = new Set();
+      this._personLastSelectedId = null;
+      this._personBulkRateOpen = false;
+      if (this._personSelecting) this._loadDeclutterMarked();
+    } else {
+      this._selecting = !this._selecting;
+      this._selected = new Set();
+      this._lastSelectedId = null;
+      this._bulkRateOpen = false;
+      if (this._selecting) this._loadDeclutterMarked();
+    }
+    this._render();
+  }
+
+  _exitSelectMode(scope = "main") {
+    if (scope === "person") {
+      this._personSelecting = false;
+      this._personSelected = new Set();
+      this._personLastSelectedId = null;
+      this._personBulkRateOpen = false;
+    } else {
+      this._selecting = false;
+      this._selected = new Set();
+      this._lastSelectedId = null;
+      this._bulkRateOpen = false;
+    }
+    this._render();
+  }
+
+  _clearSelection(scope = "main") {
+    if (scope === "person") {
+      this._personSelected = new Set();
+      this._personLastSelectedId = null;
+      this._personBulkRateOpen = false;
+    } else {
+      this._selected = new Set();
+      this._lastSelectedId = null;
+      this._bulkRateOpen = false;
+    }
+    this._render();
+  }
+
+  _toggleSelectItem(tmdbId, visibleIds, shiftKey = false, scope = "main") {
+    const selected = scope === "person" ? this._personSelected : this._selected;
+    const lastId = scope === "person" ? this._personLastSelectedId : this._lastSelectedId;
+    if (shiftKey && lastId != null) {
+      const startIdx = visibleIds.indexOf(lastId);
+      const endIdx = visibleIds.indexOf(tmdbId);
+      if (startIdx !== -1 && endIdx !== -1) {
+        const [lo, hi] = startIdx < endIdx ? [startIdx, endIdx] : [endIdx, startIdx];
+        const shouldSelect = !selected.has(tmdbId);
+        for (let i = lo; i <= hi; i += 1) {
+          if (shouldSelect) selected.add(visibleIds[i]);
+          else selected.delete(visibleIds[i]);
+        }
+      } else if (selected.has(tmdbId)) {
+        selected.delete(tmdbId);
+      } else {
+        selected.add(tmdbId);
+      }
+    } else if (selected.has(tmdbId)) {
+      selected.delete(tmdbId);
+    } else {
+      selected.add(tmdbId);
+    }
+    if (scope === "person") this._personLastSelectedId = tmdbId;
+    else this._lastSelectedId = tmdbId;
+    this._render();
+  }
+
+  _toggleSelectAll(visibleIds, scope = "main") {
+    const selected = scope === "person" ? this._personSelected : this._selected;
+    const allSelected = visibleIds.length > 0 && visibleIds.every((id) => selected.has(id));
+    if (allSelected) {
+      for (const id of visibleIds) selected.delete(id);
+    } else {
+      for (const id of visibleIds) selected.add(id);
+    }
+    this._render();
+  }
+
+  async _runBatchReaction(reaction, scope = "main") {
+    const ids = Array.from(scope === "person" ? this._personSelected : this._selected);
+    if (ids.length === 0 || this._bulkBusy) return;
+    this._bulkBusy = true;
+    this._bulkRateOpen = false;
+    this._personBulkRateOpen = false;
+    this._render();
+    try {
+      const msg = { type: "iwanttowatch/batch_reaction", tmdb_ids: ids, reaction, watched: true };
+      if (this._entryId) msg.entry_id = this._entryId;
+      const res = await this._hass.callWS(msg);
+      const labels = {
+        loved: "Rewatch anytime",
+        liked: "Watch once more",
+        okay: "One-time watch",
+        disliked: "Didn't like",
+      };
+      const n = res?.updated_count ?? ids.length;
+      const failed = res?.failed_count ?? 0;
+      this._showToast(
+        failed > 0
+          ? `Rated ${n} film${n === 1 ? "" : "s"} as ${labels[reaction] || reaction} (${failed} failed)`
+          : `Rated ${n} film${n === 1 ? "" : "s"} as ${labels[reaction] || reaction}`,
+        failed > 0
+      );
+      this._clearSelection(scope);
+      await this._loadFeed();
+    } catch (err) {
+      this._showToast(err?.message || "Failed to rate selected films", true);
+    } finally {
+      this._bulkBusy = false;
+      this._render();
+    }
+  }
+
+  async _runBatchShortlist(save, scope = "main") {
+    const ids = Array.from(scope === "person" ? this._personSelected : this._selected);
+    if (ids.length === 0 || this._bulkBusy) return;
+    this._bulkBusy = true;
+    this._render();
+    try {
+      const msg = { type: "iwanttowatch/batch_shortlist", tmdb_ids: ids, save, scope: "user" };
+      if (this._entryId) msg.entry_id = this._entryId;
+      const res = await this._hass.callWS(msg);
+      const n = res?.updated_count ?? ids.length;
+      const failed = res?.failed_count ?? 0;
+      const idSet = new Set(ids);
+      for (const arr of [this._searchResults, this._askResults]) {
+        for (const item of arr) {
+          if (idSet.has(item.tmdb_id)) item.in_shortlist = save;
+        }
+      }
+      this._showToast(
+        `${save ? "Added" : "Removed"} ${n} film${n === 1 ? "" : "s"} ${save ? "to" : "from"} shortlist${failed > 0 ? ` (${failed} failed)` : ""}`,
+        failed > 0
+      );
+      this._clearSelection(scope);
+      await this._loadFeed();
+    } catch (err) {
+      this._showToast(err?.message || "Failed to update shortlist", true);
+    } finally {
+      this._bulkBusy = false;
+      this._render();
+    }
+  }
+
+  async _runBatchMarkDeclutter(marked, scope = "main") {
+    const ids = Array.from(scope === "person" ? this._personSelected : this._selected);
+    if (ids.length === 0 || this._bulkBusy) return;
+    this._bulkBusy = true;
+    this._render();
+    try {
+      const msg = { type: "iwanttowatch/batch_mark_declutter", tmdb_ids: ids, marked };
+      if (this._entryId) msg.entry_id = this._entryId;
+      const res = await this._hass.callWS(msg);
+      this._declutterMarked = new Set(res?.tmdb_ids || []);
+      const n = ids.length;
+      this._showToast(
+        marked
+          ? `Marked ${n} film${n === 1 ? "" : "s"} for deletion in Declutter`
+          : `Unmarked ${n} film${n === 1 ? "" : "s"} for deletion`
+      );
+      this._clearSelection(scope);
+    } catch (err) {
+      this._showToast(err?.message || "Failed to mark for deletion", true);
+    } finally {
+      this._bulkBusy = false;
+      this._render();
+    }
+  }
+
+  async _runBatchRadarr(scope = "main") {
+    const ids = Array.from(scope === "person" ? this._personSelected : this._selected);
+    if (ids.length === 0 || this._bulkBusy) return;
+    this._bulkBusy = true;
+    this._render();
+    try {
+      const msg = { type: "iwanttowatch/batch_radarr", tmdb_ids: ids };
+      if (this._entryId) msg.entry_id = this._entryId;
+      const res = await this._hass.callWS(msg);
+      const n = res?.queued_count ?? ids.length;
+      const failed = res?.failed_count ?? 0;
+      this._showToast(
+        `Queued ${n} film${n === 1 ? "" : "s"} in Radarr${failed > 0 ? ` (${failed} failed)` : ""}`,
+        failed > 0
+      );
+      this._clearSelection(scope);
+    } catch (err) {
+      this._showToast(err?.message || "Failed to queue in Radarr", true);
+    } finally {
+      this._bulkBusy = false;
+      this._render();
+    }
+  }
+
+  _renderSelectBtn(scope = "main") {
+    const selecting = scope === "person" ? this._personSelecting : this._selecting;
+    const count = (scope === "person" ? this._personSelected : this._selected).size;
+    return `
+      <button
+        type="button"
+        class="select-toggle-btn ${selecting ? "active" : ""}"
+        data-action="toggle-select"
+        data-scope="${scope}"
+        aria-pressed="${selecting}"
+        title="${selecting ? "Exit multi-select mode" : "Select multiple films for quick actions"}"
+      >
+        <span class="select-toggle-icon" aria-hidden="true">☑</span>
+        <span>${selecting ? (count > 0 ? `Done (${count})` : "Done") : "Select"}</span>
+      </button>
+    `;
+  }
+
+  _renderBulkBar(scope, visibleItems) {
+    const selecting = scope === "person" ? this._personSelecting : this._selecting;
+    if (!selecting) return "";
+    const selected = scope === "person" ? this._personSelected : this._selected;
+    const rateOpen = scope === "person" ? this._personBulkRateOpen : this._bulkRateOpen;
+    const selectedIds = Array.from(selected);
+    const count = selectedIds.length;
+    const visibleIds = visibleItems.map((m) => m.tmdb_id);
+    const allVisibleSelected = visibleIds.length > 0 && visibleIds.every((id) => selected.has(id));
+    const allShortlisted =
+      scope === "main" &&
+      count > 0 &&
+      selectedIds.every((id) => visibleItems.find((m) => m.tmdb_id === id)?.in_shortlist);
+    const allMarked = count > 0 && selectedIds.every((id) => this._declutterMarked.has(id));
+    const radarrConfigured = Boolean(this._feed?.radarr_configured);
+    const disabled = count === 0 || this._bulkBusy ? "disabled" : "";
+
+    return `
+      <div class="bulk-bar-wrap ${scope === "person" ? "sticky" : "fixed"}" role="region" aria-label="Bulk actions">
+        ${
+          rateOpen && count > 0
+            ? `<div class="bulk-rate-pop">
+                <span class="bulk-rate-lbl">Rate ${count} film${count === 1 ? "" : "s"}:</span>
+                <button type="button" class="bulk-rate-btn loved" data-action="bulk-rate" data-reaction="loved" data-scope="${scope}" ${disabled}>♥ Rewatch anytime</button>
+                <button type="button" class="bulk-rate-btn liked" data-action="bulk-rate" data-reaction="liked" data-scope="${scope}" ${disabled}>👍 Watch once more</button>
+                <button type="button" class="bulk-rate-btn okay" data-action="bulk-rate" data-reaction="okay" data-scope="${scope}" ${disabled}>😐 One-time watch</button>
+                <button type="button" class="bulk-rate-btn disliked" data-action="bulk-rate" data-reaction="disliked" data-scope="${scope}" ${disabled}>👎 Didn't like</button>
+              </div>`
+            : ""
+        }
+        <div class="bulk-bar">
+          <div class="bulk-left">
+            <span class="bulk-count">${count} selected</span>
+            <button type="button" class="bulk-link" data-action="bulk-select-all" data-scope="${scope}" ${this._bulkBusy ? "disabled" : ""}>
+              ${allVisibleSelected ? "Deselect all" : "Select all"}
+            </button>
+            ${
+              count > 0
+                ? `<button type="button" class="bulk-link" data-action="bulk-clear" data-scope="${scope}" ${this._bulkBusy ? "disabled" : ""}>Clear</button>`
+                : ""
+            }
+          </div>
+          <div class="bulk-actions">
+            <button type="button" class="bulk-btn ${rateOpen ? "active" : ""}" data-action="bulk-rate-toggle" data-scope="${scope}" ${disabled}>
+              ★ Rate
+            </button>
+            <button type="button" class="bulk-btn amber" data-action="bulk-shortlist" data-save="${!allShortlisted}" data-scope="${scope}" ${disabled}>
+              ${allShortlisted ? "☆ Unshortlist" : "★ Shortlist"}
+            </button>
+            <button type="button" class="bulk-btn rose" data-action="bulk-mark" data-marked="${!allMarked}" data-scope="${scope}" ${disabled}>
+              🗑 ${allMarked ? "Unmark deletion" : "Mark for deletion"}
+            </button>
+            ${
+              radarrConfigured
+                ? `<button type="button" class="bulk-btn sky" data-action="bulk-radarr" data-scope="${scope}" ${disabled}>
+                    ⬇ Radarr
+                  </button>`
+                : ""
+            }
+            <button type="button" class="bulk-close" data-action="bulk-close" data-scope="${scope}" aria-label="Exit multi-select mode" title="Exit selection mode (Esc)">✕</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
   _renderPosterCard(m) {
     const tid = m.tmdb_id;
     const inShortlist = Boolean(m.in_shortlist);
     const shortlistBusy = this._shortlistBusy.has(tid);
+    const selecting = this._selecting;
+    const isSelected = selecting && this._selected.has(tid);
     const poster = m.poster_url
       ? `<img src="${this._esc(m.poster_url)}" alt="${this._esc(m.title)}" loading="lazy" />`
       : `<div class="poster-fallback">${this._esc(m.title)}</div>`;
@@ -547,24 +862,43 @@ class IWantToWatchPanel extends HTMLElement {
     const extraCount = Math.max(0, (m.streaming_services || []).length - 2);
 
     return `
-      <article class="poster-card">
-        <div class="poster-media" data-action="detail" data-tmdb="${tid}" title="Open ${this._esc(m.title)}">
+      <article class="poster-card ${selecting ? "selecting" : ""} ${isSelected ? "selected" : ""}">
+        <div
+          class="poster-media"
+          data-action="${selecting ? "select-card" : "detail"}"
+          data-scope="main"
+          data-tmdb="${tid}"
+          title="${selecting ? (isSelected ? "Deselect" : "Select") : "Open"} ${this._esc(m.title)}"
+        >
           ${poster}
           <div class="poster-gradient"></div>
-          ${m.match != null ? `<div class="poster-ring">${this._renderMatchRing(m.match, 38)}</div>` : ""}
-          <button
-            class="poster-bookmark ${inShortlist ? "saved" : ""}"
-            data-action="shortlist"
-            data-tmdb="${tid}"
-            data-in="${inShortlist}"
-            title="${inShortlist ? "Remove from shortlist" : "Add to shortlist"}"
-            ${shortlistBusy ? "disabled" : ""}
-          >
-            ${shortlistBusy ? "…" : inShortlist ? "★" : "☆"}
-          </button>
+          ${
+            selecting
+              ? `<span class="select-check ${isSelected ? "checked" : ""}" aria-hidden="true">${isSelected ? "✓" : ""}</span>`
+              : `${m.match != null ? `<div class="poster-ring">${this._renderMatchRing(m.match, 38)}</div>` : ""}`
+          }
+          ${
+            !selecting
+              ? `<button
+                  class="poster-bookmark ${inShortlist ? "saved" : ""}"
+                  data-action="shortlist"
+                  data-tmdb="${tid}"
+                  data-in="${inShortlist}"
+                  title="${inShortlist ? "Remove from shortlist" : "Add to shortlist"}"
+                  ${shortlistBusy ? "disabled" : ""}
+                >
+                  ${shortlistBusy ? "…" : inShortlist ? "★" : "☆"}
+                </button>`
+              : ""
+          }
           ${m.in_jellyfin ? `<span class="poster-jf-dot" title="Available on Jellyfin">JF</span>` : ""}
         </div>
-        <div class="poster-info" data-action="detail" data-tmdb="${tid}">
+        <div
+          class="poster-info"
+          data-action="${selecting ? "select-card" : "detail"}"
+          data-scope="main"
+          data-tmdb="${tid}"
+        >
           <h3 class="poster-title" title="${this._esc(m.title)}">${this._esc(m.title)}</h3>
           <div class="poster-meta">
             ${m.year ? `<span>${this._esc(m.year)}</span>` : ""}
@@ -1121,35 +1455,50 @@ class IWantToWatchPanel extends HTMLElement {
               <div class="person-films-head">
                 <div>
                   <h3>Filmography <span class="count-muted">(${films.length})</span></h3>
-                  <div class="segmented-sm">
-                    <button class="seg-btn ${this._personRoleFilter === "all" ? "active" : ""}" data-person-filter="all">All</button>
-                    <button class="seg-btn ${this._personRoleFilter === "acting" ? "active" : ""}" data-person-filter="acting">Acting</button>
-                    <button class="seg-btn ${this._personRoleFilter === "directing" ? "active" : ""}" data-person-filter="directing">Directing</button>
+                  <div class="person-films-controls">
+                    <div class="segmented-sm">
+                      <button class="seg-btn ${this._personRoleFilter === "all" ? "active" : ""}" data-person-filter="all">All</button>
+                      <button class="seg-btn ${this._personRoleFilter === "acting" ? "active" : ""}" data-person-filter="acting">Acting</button>
+                      <button class="seg-btn ${this._personRoleFilter === "directing" ? "active" : ""}" data-person-filter="directing">Directing</button>
+                    </div>
+                    ${films.length > 0 ? this._renderSelectBtn("person") : ""}
                   </div>
                 </div>
                 <button class="icon-btn desktop-only" data-action="close-modal" title="Close" aria-label="Close">✕</button>
               </div>
               <div class="mini-poster-grid person-poster-grid">
                 ${films
-                  .map(
-                    (f) => `
-                    <button class="mini-poster-tile" data-action="open-related" data-tmdb="${f.tmdb_id}">
+                  .map((f) => {
+                    const pSel = this._personSelecting;
+                    const pChecked = pSel && this._personSelected.has(f.tmdb_id);
+                    return `
+                    <button
+                      class="mini-poster-tile ${pSel ? "selecting" : ""} ${pChecked ? "selected" : ""}"
+                      data-action="${pSel ? "select-card" : "open-related"}"
+                      data-scope="person"
+                      data-tmdb="${f.tmdb_id}"
+                    >
                       <div class="mini-poster-wrap">
                         ${
                           f.poster_path
                             ? `<img src="${TMDB_POSTER}${this._esc(f.poster_path)}" alt="${this._esc(f.title)}" loading="lazy" />`
                             : `<div class="poster-fallback">${this._esc(f.title)}</div>`
                         }
-                        ${f.match != null ? `<div class="mini-ring">${this._renderMatchRing(f.match, 32)}</div>` : ""}
-                        ${f.watched ? `<span class="watched-tag">✓</span>` : ""}
+                        ${
+                          pSel
+                            ? `<span class="select-check sm ${pChecked ? "checked" : ""}" aria-hidden="true">${pChecked ? "✓" : ""}</span>`
+                            : `${f.match != null ? `<div class="mini-ring">${this._renderMatchRing(f.match, 32)}</div>` : ""}`
+                        }
+                        ${f.watched && !pSel ? `<span class="watched-tag">✓</span>` : ""}
                       </div>
                       <div class="mini-poster-title">${this._esc(f.title)}</div>
                       <div class="mini-poster-sub">${[f.year, f.character || f.job].filter(Boolean).map((x) => this._esc(x)).join(" · ")}</div>
                     </button>
-                  `
-                  )
+                  `;
+                  })
                   .join("")}
               </div>
+              ${this._renderBulkBar("person", films)}
             </section>
           </div>
         </div>
@@ -1622,6 +1971,89 @@ class IWantToWatchPanel extends HTMLElement {
         }
         .toast.err { background: #7f1d1d; border-color: rgba(248,113,113,0.4); }
 
+        /* Multi-select & bulk quick actions */
+        .page-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+        .person-films-controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+        .select-toggle-btn {
+          display: inline-flex; align-items: center; gap: 6px;
+          padding: 6px 11px; border-radius: 9px; font-size: 12px; font-weight: 600;
+          border: 1px solid rgba(255,255,255,0.16); background: rgba(255,255,255,0.05);
+          color: rgba(255,255,255,0.82); cursor: pointer; transition: all 0.15s;
+        }
+        .select-toggle-btn:hover { border-color: rgba(255,255,255,0.32); background: rgba(255,255,255,0.1); color: #fff; }
+        .select-toggle-btn.active { border-color: rgba(245,165,36,0.65); background: rgba(245,165,36,0.16); color: #fcd34d; }
+        .select-toggle-icon { font-size: 13px; line-height: 1; }
+        .poster-card.selecting, .mini-poster-tile.selecting { user-select: none; }
+        .poster-card.selecting { opacity: 0.88; }
+        .poster-card.selecting:hover, .poster-card.selected { opacity: 1; }
+        .poster-card.selected { box-shadow: 0 0 0 2px var(--accent, #f5a524); border-color: var(--accent, #f5a524); }
+        .mini-poster-tile.selected .mini-poster-wrap { box-shadow: 0 0 0 2px var(--accent, #f5a524); }
+        .select-check {
+          position: absolute; top: 8px; left: 8px; z-index: 6;
+          width: 24px; height: 24px; border-radius: 999px;
+          display: flex; align-items: center; justify-content: center;
+          font-size: 13px; font-weight: 800; line-height: 1;
+          border: 2px solid rgba(255,255,255,0.85); background: rgba(0,0,0,0.65);
+          color: transparent; transition: all 0.15s;
+        }
+        .select-check.sm { width: 20px; height: 20px; top: 6px; left: 6px; font-size: 11px; }
+        .select-check.checked { border-color: var(--accent, #f5a524); background: var(--accent, #f5a524); color: #000; transform: scale(1.06); }
+        .bulk-bar-wrap.fixed {
+          position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
+          z-index: 45; width: min(760px, calc(100% - 24px));
+        }
+        .bulk-bar-wrap.sticky {
+          position: sticky; bottom: 10px; z-index: 15;
+          margin: 14px auto 0; width: 100%; max-width: 680px;
+        }
+        .bulk-rate-pop {
+          display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 7px;
+          margin-bottom: 8px; padding: 9px 12px; border-radius: 14px;
+          background: rgba(18, 21, 31, 0.96); border: 1px solid rgba(255,255,255,0.16);
+          box-shadow: 0 12px 32px rgba(0,0,0,0.6); backdrop-filter: blur(10px);
+        }
+        .bulk-rate-lbl { font-size: 12px; color: rgba(255,255,255,0.65); margin-right: 4px; }
+        .bulk-rate-btn {
+          padding: 6px 10px; border-radius: 8px; font-size: 12px; font-weight: 600;
+          cursor: pointer; border: 1px solid transparent; transition: all 0.15s;
+        }
+        .bulk-rate-btn.loved { border-color: rgba(52,211,153,0.4); background: rgba(16,185,129,0.16); color: #6ee7b7; }
+        .bulk-rate-btn.liked { border-color: rgba(251,191,36,0.4); background: rgba(245,158,11,0.16); color: #fcd34d; }
+        .bulk-rate-btn.okay { border-color: rgba(56,189,248,0.4); background: rgba(14,165,233,0.16); color: #7dd3fc; }
+        .bulk-rate-btn.disliked { border-color: rgba(251,113,133,0.4); background: rgba(244,63,94,0.16); color: #fda4af; }
+        .bulk-bar {
+          display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+          padding: 10px 14px; border-radius: 16px;
+          background: rgba(18, 21, 31, 0.96); border: 1px solid rgba(255,255,255,0.16);
+          box-shadow: 0 14px 36px rgba(0,0,0,0.65); backdrop-filter: blur(12px);
+        }
+        .bulk-left, .bulk-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+        .bulk-count {
+          padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 700;
+          background: rgba(245,165,36,0.2); color: #fcd34d;
+        }
+        .bulk-link {
+          background: transparent; border: none; color: rgba(255,255,255,0.72);
+          font-size: 12px; font-weight: 500; padding: 4px 8px; border-radius: 6px; cursor: pointer;
+        }
+        .bulk-link:hover { background: rgba(255,255,255,0.1); color: #fff; }
+        .bulk-btn {
+          padding: 6px 10px; border-radius: 8px; font-size: 12px; font-weight: 600;
+          border: 1px solid rgba(255,255,255,0.16); background: rgba(255,255,255,0.08);
+          color: #fff; cursor: pointer; transition: all 0.15s;
+        }
+        .bulk-btn:hover:not(:disabled) { background: rgba(255,255,255,0.16); }
+        .bulk-btn.active { border-color: rgba(245,165,36,0.65); background: rgba(245,165,36,0.22); color: #fcd34d; }
+        .bulk-btn.amber { border-color: rgba(251,191,36,0.35); background: rgba(245,158,11,0.14); color: #fde68a; }
+        .bulk-btn.rose { border-color: rgba(251,113,133,0.35); background: rgba(244,63,94,0.14); color: #fecdd3; }
+        .bulk-btn.sky { border-color: rgba(56,189,248,0.35); background: rgba(14,165,233,0.14); color: #bae6fd; }
+        .bulk-btn:disabled, .bulk-link:disabled, .bulk-rate-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+        .bulk-close {
+          width: 28px; height: 28px; border-radius: 8px; border: none;
+          background: transparent; color: rgba(255,255,255,0.55); cursor: pointer; font-size: 13px;
+        }
+        .bulk-close:hover { background: rgba(255,255,255,0.1); color: #fff; }
+
         .mobile-only { display: none; }
         .desktop-only { display: grid; }
 
@@ -1685,6 +2117,7 @@ class IWantToWatchPanel extends HTMLElement {
           <main class="content">
             <div class="page-head">
               <h1>${tabHeading}</h1>
+              ${list.length > 0 ? this._renderSelectBtn("main") : ""}
             </div>
 
             ${this._error ? `<div class="banner">${this._esc(this._error)}</div>` : ""}
@@ -1751,6 +2184,8 @@ class IWantToWatchPanel extends HTMLElement {
           </main>
         </div>
       </div>
+
+      ${this._renderBulkBar("main", list)}
 
       ${
         this._drawerOpen
@@ -1968,6 +2403,79 @@ class IWantToWatchPanel extends HTMLElement {
     root.querySelectorAll('[data-action="clear-react"]').forEach((btn) => {
       btn.addEventListener("click", () => {
         this._setReaction(Number(btn.dataset.tmdb), null, false);
+      });
+    });
+
+    const visibleIdsForScope = (scope) => {
+      const seen = new Set();
+      const ids = [];
+      root.querySelectorAll(`[data-action="select-card"][data-scope="${scope}"]`).forEach((el) => {
+        const id = Number(el.dataset.tmdb);
+        if (!Number.isNaN(id) && !seen.has(id)) {
+          seen.add(id);
+          ids.push(id);
+        }
+      });
+      return ids;
+    };
+
+    root.querySelectorAll('[data-action="toggle-select"]').forEach((btn) => {
+      btn.addEventListener("click", () => this._toggleSelectMode(btn.dataset.scope || "main"));
+    });
+
+    root.querySelectorAll('[data-action="select-card"]').forEach((el) => {
+      el.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const scope = el.dataset.scope || "main";
+        this._toggleSelectItem(Number(el.dataset.tmdb), visibleIdsForScope(scope), e.shiftKey, scope);
+      });
+    });
+
+    root.querySelectorAll('[data-action="bulk-select-all"]').forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const scope = btn.dataset.scope || "main";
+        this._toggleSelectAll(visibleIdsForScope(scope), scope);
+      });
+    });
+
+    root.querySelectorAll('[data-action="bulk-clear"]').forEach((btn) => {
+      btn.addEventListener("click", () => this._clearSelection(btn.dataset.scope || "main"));
+    });
+
+    root.querySelectorAll('[data-action="bulk-close"]').forEach((btn) => {
+      btn.addEventListener("click", () => this._exitSelectMode(btn.dataset.scope || "main"));
+    });
+
+    root.querySelectorAll('[data-action="bulk-rate-toggle"]').forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const scope = btn.dataset.scope || "main";
+        if (scope === "person") this._personBulkRateOpen = !this._personBulkRateOpen;
+        else this._bulkRateOpen = !this._bulkRateOpen;
+        this._render();
+      });
+    });
+
+    root.querySelectorAll('[data-action="bulk-rate"]').forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this._runBatchReaction(btn.dataset.reaction, btn.dataset.scope || "main");
+      });
+    });
+
+    root.querySelectorAll('[data-action="bulk-shortlist"]').forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this._runBatchShortlist(btn.dataset.save === "true", btn.dataset.scope || "main");
+      });
+    });
+
+    root.querySelectorAll('[data-action="bulk-mark"]').forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this._runBatchMarkDeclutter(btn.dataset.marked === "true", btn.dataset.scope || "main");
+      });
+    });
+
+    root.querySelectorAll('[data-action="bulk-radarr"]').forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this._runBatchRadarr(btn.dataset.scope || "main");
       });
     });
   }

@@ -39,7 +39,7 @@ from .coordinator import (
 PLATFORMS: list[Platform] = [Platform.SENSOR]
 PANEL_URL_PATH = "iwanttowatch"
 PANEL_STATIC_URL = "/iwanttowatch_panel/iwanttowatch-panel.js"
-PANEL_VERSION = "0.4.1"
+PANEL_VERSION = "0.5.0"
 
 type IWantToWatchConfigEntry = ConfigEntry[IWantToWatchCoordinator]
 
@@ -308,6 +308,126 @@ async def ws_person_detail(
         connection.send_error(msg["id"], "iwanttowatch_error", str(err))
 
 
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/batch_reaction",
+        vol.Optional("entry_id"): str,
+        vol.Required("tmdb_ids"): [vol.Coerce(int)],
+        vol.Optional("reaction"): vol.Any(None, vol.In(["loved", "liked", "okay", "disliked"])),
+        vol.Optional("watched", default=True): bool,
+    }
+)
+@websocket_api.async_response
+async def ws_batch_reaction(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Rate multiple movies at once."""
+    try:
+        _, coordinator = _get_coordinator(hass, msg.get("entry_id"))
+        result = await coordinator.async_batch_reaction(
+            msg["tmdb_ids"], reaction=msg.get("reaction"), watched=msg["watched"]
+        )
+        connection.send_result(msg["id"], result)
+    except (ValueError, InvalidAuthError, UnknownUserError, CannotConnectError, ApiError) as err:
+        connection.send_error(msg["id"], "iwanttowatch_error", str(err))
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/batch_shortlist",
+        vol.Optional("entry_id"): str,
+        vol.Required("tmdb_ids"): [vol.Coerce(int)],
+        vol.Optional("save", default=True): bool,
+        vol.Optional("scope", default="user"): vol.In(["user", "group"]),
+    }
+)
+@websocket_api.async_response
+async def ws_batch_shortlist(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Add or remove multiple movies on the shortlist."""
+    try:
+        _, coordinator = _get_coordinator(hass, msg.get("entry_id"))
+        result = await coordinator.async_batch_shortlist(
+            msg["tmdb_ids"], save=msg["save"], scope=msg["scope"]
+        )
+        connection.send_result(msg["id"], result)
+    except (ValueError, InvalidAuthError, UnknownUserError, CannotConnectError, ApiError) as err:
+        connection.send_error(msg["id"], "iwanttowatch_error", str(err))
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/batch_radarr",
+        vol.Optional("entry_id"): str,
+        vol.Required("tmdb_ids"): [vol.Coerce(int)],
+    }
+)
+@websocket_api.async_response
+async def ws_batch_radarr(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Queue multiple movies in Radarr."""
+    try:
+        _, coordinator = _get_coordinator(hass, msg.get("entry_id"))
+        result = await coordinator.async_batch_radarr(msg["tmdb_ids"])
+        connection.send_result(msg["id"], result)
+    except (ValueError, InvalidAuthError, UnknownUserError, CannotConnectError, ApiError) as err:
+        connection.send_error(msg["id"], "iwanttowatch_error", str(err))
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/declutter_marked",
+        vol.Optional("entry_id"): str,
+    }
+)
+@websocket_api.async_response
+async def ws_declutter_marked(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Return TMDb IDs marked for deletion in Declutter."""
+    try:
+        _, coordinator = _get_coordinator(hass, msg.get("entry_id"))
+        result = await coordinator.async_get_declutter_marked()
+        connection.send_result(msg["id"], result)
+    except (ValueError, InvalidAuthError, UnknownUserError, CannotConnectError, ApiError) as err:
+        connection.send_error(msg["id"], "iwanttowatch_error", str(err))
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/batch_mark_declutter",
+        vol.Optional("entry_id"): str,
+        vol.Required("tmdb_ids"): [vol.Coerce(int)],
+        vol.Optional("marked", default=True): bool,
+    }
+)
+@websocket_api.async_response
+async def ws_batch_mark_declutter(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Mark or unmark multiple movies for deletion in Declutter."""
+    try:
+        _, coordinator = _get_coordinator(hass, msg.get("entry_id"))
+        result = await coordinator.async_batch_mark_declutter(
+            msg["tmdb_ids"], marked=msg["marked"]
+        )
+        connection.send_result(msg["id"], result)
+    except (ValueError, InvalidAuthError, UnknownUserError, CannotConnectError, ApiError) as err:
+        connection.send_error(msg["id"], "iwanttowatch_error", str(err))
+
+
 async def _async_register_panel_and_ws(hass: HomeAssistant) -> None:
     """Register static assets, sidebar panel, and WebSocket commands once."""
     domain_data = hass.data.setdefault(DOMAIN, {})
@@ -325,6 +445,11 @@ async def _async_register_panel_and_ws(hass: HomeAssistant) -> None:
         websocket_api.async_register_command(hass, ws_title_remakes)
         websocket_api.async_register_command(hass, ws_title_reception)
         websocket_api.async_register_command(hass, ws_person_detail)
+        websocket_api.async_register_command(hass, ws_batch_reaction)
+        websocket_api.async_register_command(hass, ws_batch_shortlist)
+        websocket_api.async_register_command(hass, ws_batch_radarr)
+        websocket_api.async_register_command(hass, ws_declutter_marked)
+        websocket_api.async_register_command(hass, ws_batch_mark_declutter)
         domain_data["ws_registered"] = True
 
     if not domain_data.get("static_registered"):
