@@ -116,7 +116,9 @@ class IWantToWatchPanel extends HTMLElement {
     // Movie detail modal state
     this._detail = null;
     this._detailLoading = false;
-    this._detailTab = "details"; // "details" | "cast" | "remakes" | "reception" | "watch"
+    this._detailTab = "details"; // "details" | "cast" | "series" | "remakes" | "reception" | "watch"
+    this._series = null;
+    this._seriesLoading = false;
     this._remakes = null;
     this._remakesLoading = false;
     this._receptionBusy = false;
@@ -297,6 +299,8 @@ class IWantToWatchPanel extends HTMLElement {
     this._lightbox = null;
     this._detail = null;
     this._detailLoading = false;
+    this._series = null;
+    this._seriesLoading = false;
     this._remakes = null;
     this._person = null;
     this._personLoading = false;
@@ -326,6 +330,8 @@ class IWantToWatchPanel extends HTMLElement {
     this._lightbox = null;
     this._detailLoading = true;
     this._detailTab = "details";
+    this._series = null;
+    this._seriesLoading = false;
     this._remakes = null;
     this._remakesLoading = true;
     this._detail = { tmdb_id: tmdbId };
@@ -335,12 +341,36 @@ class IWantToWatchPanel extends HTMLElement {
       const msg = { type: "iwanttowatch/title_detail", tmdb_id: tmdbId };
       if (this._entryId) msg.entry_id = this._entryId;
       this._detail = await this._hass.callWS(msg);
+      if (this._detail?.collection) {
+        this._loadSeries(tmdbId);
+      }
       this._loadRemakes(tmdbId);
     } catch (err) {
       this._detail = null;
       this._showToast(err?.message || "Failed to load movie details", true);
     } finally {
       this._detailLoading = false;
+      this._render();
+    }
+  }
+
+  async _loadSeries(tmdbId) {
+    this._seriesLoading = true;
+    this._render();
+    try {
+      const msg = { type: "iwanttowatch/title_series", tmdb_id: tmdbId };
+      if (this._entryId) msg.entry_id = this._entryId;
+      const res = await this._hass.callWS(msg);
+      if (this._detail && this._detail.tmdb_id === tmdbId) {
+        this._series = res;
+      }
+    } catch {
+      // Series endpoint may not exist on older servers; fail silently.
+      if (this._detail && this._detail.tmdb_id === tmdbId) {
+        this._series = { parts: [] };
+      }
+    } finally {
+      this._seriesLoading = false;
       this._render();
     }
   }
@@ -1024,6 +1054,17 @@ class IWantToWatchPanel extends HTMLElement {
     const directors = d.directors || [];
     const cast = d.cast || [];
     const hasPeople = directors.length > 0 || cast.length > 0;
+    const seriesParts = this._series?.parts || [];
+    const hasOtherSeriesFilms = seriesParts.some((p) => !p.is_current);
+    const hasSeries = Boolean(d.collection) && (this._seriesLoading || hasOtherSeriesFilms);
+    const seriesName = this._series?.name || d.collection?.name || "Movie Series";
+    const currentSeriesIndex = seriesParts.findIndex((p) => p.is_current);
+    const seriesChipLabel =
+      seriesParts.length > 1 && currentSeriesIndex >= 0
+        ? `Part ${currentSeriesIndex + 1} of ${seriesParts.length} · ${seriesName}`
+        : seriesParts.length > 1
+          ? `${seriesName} · ${seriesParts.length} films`
+          : seriesName;
     const originals = this._remakes?.originals || [];
     const remakes = this._remakes?.remakes || [];
     const hasRelated = originals.length > 0 || remakes.length > 0;
@@ -1036,6 +1077,9 @@ class IWantToWatchPanel extends HTMLElement {
     const tabs = [
       { id: "details", label: "Details" },
       ...(hasPeople ? [{ id: "cast", label: "Cast & Crew" }] : []),
+      ...(hasSeries
+        ? [{ id: "series", label: "Movie Series", badge: seriesParts.length > 1 ? String(seriesParts.length) : "" }]
+        : []),
       ...(hasRelated ? [{ id: "remakes", label: "Remake & Original", badge: String(originals.length + remakes.length) }] : []),
       { id: "reception", label: "What People Say", pill: receptionMeta ? { text: receptionMeta.pill, cls: receptionMeta.cls } : null },
       { id: "watch", label: "Watch" },
@@ -1103,8 +1147,11 @@ class IWantToWatchPanel extends HTMLElement {
                   }
                 </div>
                 ${
-                  hasRelated
-                    ? `<button class="remake-chip" data-detail-tab="remakes">${this._esc(remakeSummary)}${this._remakes?.suggested_by_ai ? " · AI" : ""}</button>`
+                  hasSeries || hasRelated
+                    ? `<div class="hero-pill-row">
+                        ${hasSeries ? `<button class="series-chip" data-detail-tab="series">${this._esc(seriesChipLabel)}</button>` : ""}
+                        ${hasRelated ? `<button class="remake-chip" data-detail-tab="remakes">${this._esc(remakeSummary)}${this._remakes?.suggested_by_ai ? " · AI" : ""}</button>` : ""}
+                      </div>`
                     : ""
                 }
                 <div class="reaction-dock">
@@ -1215,6 +1262,82 @@ class IWantToWatchPanel extends HTMLElement {
             `
             )
             .join("")}
+        </div>
+      `;
+    }
+
+    if (this._detailTab === "series") {
+      if (this._seriesLoading && !this._series) {
+        return `<p class="muted">Loading movie series…</p>`;
+      }
+      const parts = this._series?.parts || [];
+      const seriesTitle = this._series?.name || d.collection?.name || "Movie Series";
+      const watchedCount = parts.filter((p) => Boolean(p.seen)).length;
+      const progressPct = parts.length > 0 ? Math.round((watchedCount / parts.length) * 100) : 0;
+      const reactionLabels = {
+        loved: "♥ Loved",
+        liked: "👍 Liked",
+        okay: "😐 Okay",
+        disliked: "👎 Disliked",
+      };
+      return `
+        <div class="pane-stack">
+          <div class="surface-box">
+            <div class="series-header-row">
+              <div class="series-title">${this._esc(seriesTitle)}</div>
+              <div class="series-counts">
+                <span>${parts.length} ${parts.length === 1 ? "film" : "films"}</span>
+                ${watchedCount > 0 ? `<span class="series-watched-pill">${watchedCount} of ${parts.length} watched</span>` : ""}
+              </div>
+            </div>
+            ${
+              watchedCount > 0
+                ? `<div class="series-progress-track"><div class="series-progress-fill" style="width:${progressPct}%"></div></div>`
+                : ""
+            }
+            ${this._series?.overview ? `<p class="body-copy">${this._esc(this._series.overview)}</p>` : ""}
+          </div>
+          <div class="mini-poster-grid">
+            ${parts
+              .map((f, idx) => {
+                const badgeHtml = f.is_current
+                  ? `<span class="series-status-badge current">Current</span>`
+                  : f.seen?.reaction
+                    ? `<span class="series-status-badge seen">${this._esc(reactionLabels[f.seen.reaction] || "✓ Seen")}</span>`
+                    : f.seen
+                      ? `<span class="series-status-badge seen">✓ Seen</span>`
+                      : f.match != null
+                        ? `<span class="series-status-badge match">${this._esc(f.match)}%</span>`
+                        : "";
+                const ratingLabel = f.imdb?.rating
+                  ? `IMDb ${Number(f.imdb.rating).toFixed(1)}`
+                  : f.vote_average
+                    ? `★ ${Number(f.vote_average).toFixed(1)}`
+                    : "";
+                const watchLabel = f.on_jellyfin
+                  ? "Jellyfin"
+                  : (f.streaming_services || [])[0] || "";
+                const inner = `
+                  <div class="mini-poster-wrap">
+                    ${
+                      f.poster_path
+                        ? `<img src="${TMDB_POSTER}${this._esc(f.poster_path)}" alt="${this._esc(f.title)}" loading="lazy" />`
+                        : `<div class="poster-fallback">${this._esc(f.title)}</div>`
+                    }
+                    <span class="series-order-badge">#${idx + 1}</span>
+                    ${badgeHtml}
+                    ${watchLabel ? `<span class="series-watch-badge">${this._esc(watchLabel)}</span>` : ""}
+                  </div>
+                  <div class="mini-poster-title">${this._esc(f.title)}</div>
+                  <div class="mini-poster-sub">${[f.year || "Upcoming", ratingLabel].filter(Boolean).map((x) => this._esc(x)).join(" · ")}</div>
+                `;
+                if (f.is_current) {
+                  return `<div class="mini-poster-tile series-current" aria-current="true">${inner}</div>`;
+                }
+                return `<button class="mini-poster-tile" data-action="open-related" data-tmdb="${f.tmdb_id}">${inner}</button>`;
+              })
+              .join("")}
+          </div>
         </div>
       `;
     }
@@ -1793,9 +1916,44 @@ class IWantToWatchPanel extends HTMLElement {
           border: none; background: none; padding: 0; color: var(--accent-strong);
           font-size: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 2px;
         }
+        .hero-pill-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+        .series-chip {
+          align-self: flex-start; border: 1px solid rgba(56,189,248,0.35); background: rgba(56,189,248,0.14);
+          color: #bae6fd; border-radius: 999px; padding: 3px 10px; font-size: 11px; font-weight: 600; cursor: pointer;
+        }
+        .series-chip:hover { background: rgba(56,189,248,0.24); }
         .remake-chip {
           align-self: flex-start; border: 1px solid rgba(245,165,36,0.35); background: rgba(245,165,36,0.12);
           color: var(--accent-strong); border-radius: 999px; padding: 3px 10px; font-size: 11px; font-weight: 600; cursor: pointer;
+        }
+        .series-header-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+        .series-title { font-size: 15px; font-weight: 700; color: #fff; }
+        .series-counts { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
+        .series-watched-pill {
+          border-radius: 999px; border: 1px solid rgba(52,211,153,0.35); background: rgba(52,211,153,0.15);
+          color: #6ee7b7; padding: 2px 8px; font-size: 11px; font-weight: 600;
+        }
+        .series-progress-track { height: 6px; width: 100%; border-radius: 999px; background: rgba(255,255,255,0.1); overflow: hidden; }
+        .series-progress-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #38bdf8, #34d399); }
+        .mini-poster-tile.series-current {
+          border-color: var(--accent); box-shadow: 0 0 0 1px rgba(245,165,36,0.45); cursor: default;
+        }
+        .mini-poster-tile.series-current:hover { transform: none; }
+        .mini-poster-tile.series-current .mini-poster-title { color: var(--accent-strong); }
+        .series-order-badge {
+          position: absolute; top: 5px; left: 5px; border-radius: 5px; padding: 2px 5px;
+          background: rgba(0,0,0,0.75); color: rgba(255,255,255,0.92); font-size: 10px; font-weight: 700;
+        }
+        .series-status-badge {
+          position: absolute; top: 5px; right: 5px; border-radius: 5px; padding: 2px 6px;
+          font-size: 10px; font-weight: 700; background: rgba(0,0,0,0.78); color: #fff;
+        }
+        .series-status-badge.current { background: var(--accent); color: #000; }
+        .series-status-badge.seen { background: rgba(16,185,129,0.85); color: #fff; }
+        .series-status-badge.match { color: var(--accent-strong); }
+        .series-watch-badge {
+          position: absolute; left: 5px; bottom: 5px; max-width: calc(100% - 10px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+          border-radius: 5px; padding: 2px 5px; background: rgba(0,0,0,0.75); color: rgba(255,255,255,0.88); font-size: 10px; font-weight: 600;
         }
         .reaction-dock {
           display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; align-self: flex-start;

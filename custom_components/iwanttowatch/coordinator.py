@@ -283,6 +283,18 @@ class IWantToWatchCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         return data
 
+    async def async_title_series(self, tmdb_id: int) -> dict[str, Any]:
+        """Fetch other movies in the same movie series (TMDb collection)."""
+        data: dict[str, Any] = await _async_request(
+            self.hass,
+            "GET",
+            self.base_url,
+            f"/api/v1/integrations/home-assistant/titles/{tmdb_id}/series",
+            self.api_key,
+            params=self._user_params(),
+        )
+        return data
+
     async def async_title_reception(
         self, tmdb_id: int, *, force: bool = False
     ) -> dict[str, Any]:

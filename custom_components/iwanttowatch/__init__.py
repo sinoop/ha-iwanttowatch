@@ -39,7 +39,7 @@ from .coordinator import (
 PLATFORMS: list[Platform] = [Platform.SENSOR]
 PANEL_URL_PATH = "iwanttowatch"
 PANEL_STATIC_URL = "/iwanttowatch_panel/iwanttowatch-panel.js"
-PANEL_VERSION = "0.5.0"
+PANEL_VERSION = "0.6.0"
 
 type IWantToWatchConfigEntry = ConfigEntry[IWantToWatchCoordinator]
 
@@ -263,6 +263,28 @@ async def ws_title_remakes(
 
 @websocket_api.websocket_command(
     {
+        vol.Required("type"): f"{DOMAIN}/title_series",
+        vol.Optional("entry_id"): str,
+        vol.Required("tmdb_id"): vol.Coerce(int),
+    }
+)
+@websocket_api.async_response
+async def ws_title_series(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Return movies in the same series (TMDb collection)."""
+    try:
+        _, coordinator = _get_coordinator(hass, msg.get("entry_id"))
+        result = await coordinator.async_title_series(msg["tmdb_id"])
+        connection.send_result(msg["id"], result)
+    except (ValueError, InvalidAuthError, UnknownUserError, CannotConnectError, ApiError) as err:
+        connection.send_error(msg["id"], "iwanttowatch_error", str(err))
+
+
+@websocket_api.websocket_command(
+    {
         vol.Required("type"): f"{DOMAIN}/title_reception",
         vol.Optional("entry_id"): str,
         vol.Required("tmdb_id"): vol.Coerce(int),
@@ -443,6 +465,7 @@ async def _async_register_panel_and_ws(hass: HomeAssistant) -> None:
         websocket_api.async_register_command(hass, ws_reaction)
         websocket_api.async_register_command(hass, ws_ask)
         websocket_api.async_register_command(hass, ws_title_remakes)
+        websocket_api.async_register_command(hass, ws_title_series)
         websocket_api.async_register_command(hass, ws_title_reception)
         websocket_api.async_register_command(hass, ws_person_detail)
         websocket_api.async_register_command(hass, ws_batch_reaction)
