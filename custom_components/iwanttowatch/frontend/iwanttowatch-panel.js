@@ -433,14 +433,16 @@ class IWantToWatchPanel extends HTMLElement {
       await this._hass.callWS(msg);
       const label =
         reaction === "loved"
-          ? "Marked Loved"
+          ? "Marked Rewatch anytime"
           : reaction === "liked"
-            ? "Marked Liked"
-            : reaction === "disliked"
-              ? "Marked Disliked"
-              : watched
-                ? "Marked Watched"
-                : "Cleared rating";
+            ? "Marked Watch once more"
+            : reaction === "okay"
+              ? "Marked One-time watch"
+              : reaction === "disliked"
+                ? "Marked Didn’t like"
+                : watched
+                  ? "Marked Watched"
+                  : "Cleared rating";
       this._showToast(label);
       if (this._detail && this._detail.tmdb_id === tmdbId) {
         const dmsg = { type: "iwanttowatch/title_detail", tmdb_id: tmdbId };
@@ -772,15 +774,27 @@ class IWantToWatchPanel extends HTMLElement {
                     : ""
                 }
                 <div class="reaction-dock">
-                  <button class="dock-btn ${curReaction === "loved" ? "active loved" : ""}" data-action="react" data-tmdb="${tid}" data-reaction="loved" ${reactBusy ? "disabled" : ""}>♥ Loved</button>
-                  <button class="dock-btn ${curReaction === "liked" ? "active liked" : ""}" data-action="react" data-tmdb="${tid}" data-reaction="liked" ${reactBusy ? "disabled" : ""}>👍 Liked</button>
-                  <button class="dock-btn ${curReaction === "disliked" ? "active disliked" : ""}" data-action="react" data-tmdb="${tid}" data-reaction="disliked" ${reactBusy ? "disabled" : ""}>👎 Disliked</button>
-                  <button class="dock-btn ${seen && !curReaction ? "active" : ""}" data-action="react" data-tmdb="${tid}" data-reaction="" ${reactBusy ? "disabled" : ""}>✓ Watched</button>
+                  <button class="dock-btn ${curReaction === "loved" ? "active loved" : ""}" data-action="react" data-tmdb="${tid}" data-reaction="loved" title="Loved — Could rewatch again and never get bored" ${reactBusy ? "disabled" : ""}>♥ ${curReaction === "loved" ? "Rewatch anytime" : "Loved"}</button>
+                  <button class="dock-btn ${curReaction === "liked" ? "active liked" : ""}" data-action="react" data-tmdb="${tid}" data-reaction="liked" title="Liked — Good, could watch once more" ${reactBusy ? "disabled" : ""}>👍 ${curReaction === "liked" ? "Watch once more" : "Liked"}</button>
+                  <button class="dock-btn ${curReaction === "okay" ? "active okay" : ""}" data-action="react" data-tmdb="${tid}" data-reaction="okay" title="Okay — Fine once, wouldn’t watch again" ${reactBusy ? "disabled" : ""}>😐 ${curReaction === "okay" ? "One-time watch" : "Okay"}</button>
+                  <button class="dock-btn ${curReaction === "disliked" ? "active disliked" : ""}" data-action="react" data-tmdb="${tid}" data-reaction="disliked" title="Didn’t like — Not for me, wouldn’t watch again" ${reactBusy ? "disabled" : ""}>👎 Didn’t like</button>
+                  <button class="dock-btn ${seen && !curReaction ? "active" : ""}" data-action="react" data-tmdb="${tid}" data-reaction="" title="Mark as watched without rating" ${reactBusy ? "disabled" : ""}>✓ Watched</button>
                   ${seen ? `<button class="dock-btn clear" data-action="clear-react" data-tmdb="${tid}" ${reactBusy ? "disabled" : ""}>Clear</button>` : ""}
                   <button class="dock-btn shortlist-btn ${inShortlist ? "active saved" : ""}" data-action="shortlist" data-tmdb="${tid}" data-in="${inShortlist}" ${shortlistBusy ? "disabled" : ""}>
                     ${shortlistBusy ? "…" : inShortlist ? "★ Shortlisted" : "☆ Shortlist"}
                   </button>
                 </div>
+                <p class="reaction-hint">${
+                  curReaction === "loved"
+                    ? "Could rewatch again and never get bored"
+                    : curReaction === "liked"
+                      ? "Good — could watch once more"
+                      : curReaction === "okay"
+                        ? "Fine once — wouldn’t watch again"
+                        : curReaction === "disliked"
+                          ? "Not for me — wouldn’t watch again"
+                          : "Didn’t like · Okay (one-time) · Liked (once more) · Loved (rewatch anytime)"
+                }</p>
               </div>
             </div>
           </div>
@@ -1047,7 +1061,8 @@ class IWantToWatchPanel extends HTMLElement {
       return true;
     });
     const aff = p.affinity;
-    const hasAffinity = aff && (aff.rated_count > 0 || aff.loved_count > 0 || aff.liked_count > 0);
+    const hasAffinity =
+      aff && (aff.rated_count > 0 || aff.loved_count > 0 || aff.liked_count > 0 || aff.okay_count > 0);
     const lifeBits = [
       p.birthday ? `Born ${p.birthday}` : "",
       p.deathday ? `Died ${p.deathday}` : "",
@@ -1078,8 +1093,10 @@ class IWantToWatchPanel extends HTMLElement {
                   ? `<div class="surface-box accent-box">
                       <div class="box-kicker">Taste affinity</div>
                       <div class="affinity-stats">
-                        ${aff.loved_count ? `<span class="chip">♥ ${aff.loved_count} loved</span>` : ""}
-                        ${aff.liked_count ? `<span class="chip">👍 ${aff.liked_count} liked</span>` : ""}
+                        ${aff.loved_count ? `<span class="chip">♥ ${aff.loved_count} rewatch anytime</span>` : ""}
+                        ${aff.liked_count ? `<span class="chip">👍 ${aff.liked_count} watch once more</span>` : ""}
+                        ${aff.okay_count ? `<span class="chip">😐 ${aff.okay_count} one-time watch</span>` : ""}
+                        ${aff.disliked_count ? `<span class="chip">👎 ${aff.disliked_count} didn’t like</span>` : ""}
                         ${aff.rated_count ? `<span class="chip">✓ ${aff.rated_count} rated</span>` : ""}
                       </div>
                     </div>`
@@ -1441,10 +1458,12 @@ class IWantToWatchPanel extends HTMLElement {
         }
         .dock-btn:hover { background: rgba(255,255,255,0.08); color: #fff; }
         .dock-btn.active { background: rgba(255,255,255,0.16); color: #fff; }
-        .dock-btn.active.loved { background: rgba(244,63,94,0.25); color: #fda4af; }
-        .dock-btn.active.liked { background: rgba(52,211,153,0.22); color: #6ee7b7; }
-        .dock-btn.active.disliked { background: rgba(148,163,184,0.25); color: #cbd5e1; }
+        .dock-btn.active.loved { background: rgba(52,211,153,0.22); color: #6ee7b7; }
+        .dock-btn.active.liked { background: rgba(245,158,11,0.22); color: #fcd34d; }
+        .dock-btn.active.okay { background: rgba(148,163,184,0.25); color: #e2e8f0; }
+        .dock-btn.active.disliked { background: rgba(244,63,94,0.25); color: #fda4af; }
         .dock-btn.active.saved { background: rgba(245,165,36,0.22); color: var(--accent-strong); }
+        .reaction-hint { margin: 2px 0 0; font-size: 11px; color: rgba(255,255,255,0.52); }
 
         /* Left-rail tabs inside Movie Dialog */
         .dialog-split { display: flex; flex: 1; min-height: 0; }

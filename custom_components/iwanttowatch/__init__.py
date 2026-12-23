@@ -191,7 +191,7 @@ async def ws_title_detail(
         vol.Required("type"): f"{DOMAIN}/reaction",
         vol.Optional("entry_id"): str,
         vol.Required("tmdb_id"): vol.Coerce(int),
-        vol.Optional("reaction"): vol.Any(None, vol.In(["loved", "liked", "disliked"])),
+        vol.Optional("reaction"): vol.Any(None, vol.In(["loved", "liked", "okay", "disliked"])),
         vol.Optional("watched", default=True): bool,
     }
 )

@@ -13,7 +13,7 @@ Home Assistant custom integration for [iWantToWatch](https://github.com/sinoop/i
   - **Movie Search** (by title and optional year)
   - **Ask AI** natural-language recommendations
   - **Movie Details popup** (genres, runtime, cast/director, match reasons, Radarr & streaming status)
-  - **Mark Watched / Rate** (`Loved`, `Liked`, `Disliked`, `Watched`) and **Request to Radarr** directly from any card or modal
+  - **Mark Watched / Rate** (`Loved` — rewatch anytime, `Liked` — watch once more, `Okay` — one-time watch, `Didn’t like`, `Watched`) and **Request to Radarr** directly from any card or modal
 - **Two Sensors per Account:**
   - `sensor.iwanttowatch_<user>_recommendations`: Count of high-match recommendations, with full movie details in `movies` and top-pick convenience attributes (`top_title`, `top_year`, `top_match`, `top_imdb_rating`, `top_poster_url`, `top_in_jellyfin`, `top_streaming_services`).
   - `sensor.iwanttowatch_<user>_shortlist`: Count of shortlisted movies with the same rich attributes.
